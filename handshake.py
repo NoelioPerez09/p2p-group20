@@ -1,7 +1,7 @@
 import socket
 
 from protocol_codec import encode_handshake, decode_handshake
-from tcp import recv_exact
+from connection_manager import recv_exact
 
 def handshake(sock: socket.socket, peer_id: int, expected_id: int) -> int:
     '''
@@ -20,7 +20,7 @@ def handshake(sock: socket.socket, peer_id: int, expected_id: int) -> int:
 
     return other_id
 
-def incoming_handshake(sock: socket.socket, peer_id: int, allowed_peer_ids: set[int]) -> int:
+def incoming_handshake(sock: socket.socket, peer_id: int, allowed: set[int]) -> int:
     '''
     Handshake exchange with connected peer.
     Reads and then checks if ID is on the allowed_peer_ids set.
@@ -31,7 +31,7 @@ def incoming_handshake(sock: socket.socket, peer_id: int, allowed_peer_ids: set[
 
     #handshake decoder
     other_id = decode_handshake(recv_exact(sock, 32))
-    if other_id not in allowed_peer_ids:
+    if other_id not in allowed:
         raise ValueError(f"Peer {other_id} is not an allowed incoming peer")
 
     return other_id

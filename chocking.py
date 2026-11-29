@@ -7,102 +7,102 @@ from protocol_codec import encode_message
 from peer_connection import send_message
 
 
-def select_preferred(interested_peers: list, download_rates: dict[int, float],
-    k: int, has_complete_file: bool) -> list:
+def select_preferred(interested: list, rates: dict[int, float],
+    k: int, full: bool) -> list:
     # Selects up to k peers (all of which have to be interested)
-    candidates = list(interested_peers)
+    candidates = list(interested)
 
     random.shuffle(candidates)
-    if not has_complete_file:
-        candidates.sort(key=lambda peer_id: download_rates[peer_id], reverse=True)
+    if not full:
+        candidates.sort(key=lambda peer_id: rates[peer_id], reverse=True)
     return candidates[:k]
 
-def chocke_changes(neighbor_ids: list, previously_unchocked: set, preferred_neigh: list,
-                          optimistic_neigh: int | None) -> tuple:
+def chocke_changes(ids: list, old: set, preferred: list,
+                          optimistic: int | None) -> tuple:
     # Computes which neighbors should be chocked and which ones should remain unchocked
-    unchocked = set(preferred_neigh)
-    if optimistic_neigh is not None:
-        unchocked.add(optimistic_neigh)
+    unchocked = set(preferred)
+    if optimistic is not None:
+        unchocked.add(optimistic)
 
     to_unchocke = []
-    for peer_id in neighbor_ids:
-        if peer_id in unchocked and peer_id not in previously_unchocked:
+    for peer_id in ids:
+        if peer_id in unchocked and peer_id not in old:
             to_unchocke.append(peer_id)
 
     to_chocke = []
-    for peer_id in neighbor_ids:
-        if peer_id not in unchocked and peer_id in previously_unchocked:
+    for peer_id in ids:
+        if peer_id not in unchocked and peer_id in old:
             to_chocke.append(peer_id)
     return to_unchocke, to_chocke, unchocked
 
 
 def update_preferred(state: dict, send_locks: dict, connected: dict,
-                               logger: EventLogger, msg_types: dict) -> None:
+                               logger: EventLogger, types: dict) -> None:
     # Sends choke/unchoke updates to preferred neighbors
     with state["choke_lock"]:
         with state["lock"]:
             if state["stop"]:
                 return
             ids = list(connected.keys())
-            interested_ids = [peer_id for peer_id in ids if peer_id in state["interested_in_us"]]
-            rates = dict(state["interval_bytes"])
-            state["interval_bytes"] = {peer_id: 0 for peer_id in ids}
-            has_full_file = (count_pieces(state["local_bitfield"], state["num_pieces"]) == state["num_pieces"])
-            preferred = select_preferred(interested_ids, rates, state["num_preferred"], has_full_file)
-            changed = set(preferred) != set(state["preferred_neighbors"])
-            state["preferred_neighbors"] = list(preferred)
-            to_unchocke, to_chocke, unchoked = chocke_changes(ids, state["unchoked_by_us"],
-                                                              preferred, state["optimistic_neighbor"])
-            state["unchoked_by_us"] = unchoked
+            interested = [peer_id for peer_id in ids if peer_id in state["interested"]]
+            rates = dict(state["rates"])
+            state["rates"] = {peer_id: 0 for peer_id in ids}
+            full = (count_pieces(state["local"], state["num_pieces"]) == state["num_pieces"])
+            preferred = select_preferred(interested, rates, state["k"], full)
+            changed = set(preferred) != set(state["preferred"])
+            state["preferred"] = list(preferred)
+            to_unchocke, to_chocke, unchoked = chocke_changes(ids, state["allowed_upload"],
+                                                              preferred, state["optimistic"])
+            state["allowed_upload"] = unchoked
 
         if changed:
-            logger.log_preferred_neighbors(preferred)
+            logger.log_preferred(preferred)
 
-        choke_message = encode_message(msg_types["choke"])
+        choke_message = encode_message(types["choke"])
         for peer_id in to_chocke:
             send_message(state, send_locks, connected, peer_id, choke_message)
 
-        unchoke_message = encode_message(msg_types["unchoke"])
+        unchoke_message = encode_message(types["unchoke"])
         for peer_id in to_unchocke:
             send_message(state, send_locks, connected, peer_id, unchoke_message)
 
 
-def preferred_unchoke(interval_sec: float, state: dict, send_locks: dict,
-                      connected: dict, logger: EventLogger, msg_types: dict) -> None:
+def preferred_unchoke(interval: float, state: dict, send_locks: dict,
+                      connected: dict, logger: EventLogger, types: dict) -> None:
     # Runs a preferred_unchoke_iteration every interval_sec until stopped
-    while not state["stop_event"].wait(interval_sec):
-        update_preferred(state, send_locks, connected, logger, msg_types)
+    while not state["stop_event"].wait(interval):
+        update_preferred(state, send_locks, connected, logger, types)
 
 
 def update_optimistic(state: dict, send_locks: dict, connected: dict,
-                                 logger: EventLogger, msg_types: dict) -> None:
+                                 logger: EventLogger, types: dict) -> None:
     # Selects 1 neighbor that is both choked and interested, and optimistically unchokes it
     with state["choke_lock"]:
         with state["lock"]:
             if state["stop"]:
                 return
 
-            choked_interested = [peer_id for peer_id in connected.keys()
-                                 if peer_id in state["interested_in_us"] and peer_id not in state["unchoked_by_us"]]
-            chosen = random.choice(choked_interested) if choked_interested else None
-            state["optimistic_neighbor"] = chosen
-            to_unchocke, to_chocke, unchoked = chocke_changes(list(connected.keys()), state["unchoked_by_us"],
-                                                              state["preferred_neighbors"], chosen)
-            state["unchoked_by_us"] = unchoked
+            candidates = [peer_id for peer_id in connected.keys()
+                                 if peer_id in state["interested"] and peer_id not in state["allowed_upload"]]
+            chosen = random.choice(candidates) if candidates else None
+            state["optimistic"] = chosen
+            to_unchocke, to_chocke, unchoked = chocke_changes(list(connected.keys()), state["allowed_upload"],
+                                                              state["preferred"], chosen)
+            state["allowed_upload"] = unchoked
 
-        message = encode_message(msg_types["choke"])
+        message = encode_message(types["choke"])
         for peer_id in to_chocke:
             send_message(state, send_locks, connected, peer_id, message)
 
         if chosen is not None:
-            logger.log_optimistic_unchoke(chosen)
-            message = encode_message(msg_types["unchoke"])
+            logger.log_optimistic(chosen)
+            message = encode_message(types["unchoke"])
             for peer_id in to_unchocke:
                 send_message(state, send_locks, connected, peer_id, message)
 
 
-def optimistic_unchoke(interval_sec: float, state: dict, send_locks: dict,
-                       connected: dict, logger: EventLogger, msg_types: dict) -> None:
+def optimistic_unchoke(interval: float, state: dict, send_locks: dict,
+                       connected: dict, logger: EventLogger, types: dict) -> None:
     # Runs a optimistic_unchoke_iteration every interval_sec until stopped
-    while not state["stop_event"].wait(interval_sec):
-        update_optimistic(state, send_locks, connected, logger, msg_types)
+    while not state["stop_event"].wait(interval):
+        update_optimistic(state, send_locks, connected, logger, types)

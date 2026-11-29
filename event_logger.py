@@ -21,29 +21,29 @@ class EventLogger:
         with open(self.file_path, "a") as file:
             file.write(f"[{timestamp}]: {event}\n")
 
-    def log_connection_made(self, other_id: int):
+    def log_connected(self, other_id: int):
         '''
         Records when this peer connects to another peer
         '''
         message = f"Peer {self.peer_id} makes a connection to Peer {other_id}."
         self.log_event(message)
 
-    def log_connection_received(self, other_id: int):
+    def log_received(self, other_id: int):
         '''
         Records when this peer receives a connection from another peer
         '''
         message = f"Peer {self.peer_id} is connected from Peer {other_id}."
         self.log_event(message)
 
-    def log_preferred_neighbors(self, neighbor_ids: list[int]):
+    def log_preferred(self, ids: list[int]):
         '''
         log the preferred neighbors whenever they change
         '''
-        neighbors = ", ".join(str(peer_id) for peer_id in neighbor_ids)
+        neighbors = ", ".join(str(peer_id) for peer_id in ids)
         message = f"Peer {self.peer_id} has the preferred neighbors {neighbors}."
         self.log_event(message)
 
-    def log_optimistic_unchoke(self, neighbor_id: int):
+    def log_optimistic(self, neighbor_id: int):
         '''
         log when a new optimistic neighbor is selected
         '''
@@ -64,11 +64,11 @@ class EventLogger:
         message = f"Peer {self.peer_id} is choked by {other_id}."
         self.log_event(message)
 
-    def log_have(self, other_id: int, piece_index: int):
+    def log_have(self, other_id: int, index: int):
         '''
         log when a have message is received from another peer
         '''
-        message = f"Peer {self.peer_id} received the 'have' message from {other_id} for the piece {piece_index}."
+        message = f"Peer {self.peer_id} received the 'have' message from {other_id} for the piece {index}."
         self.log_event(message)
 
     def log_interested(self, other_id: int):
@@ -85,17 +85,17 @@ class EventLogger:
         message = f"Peer {self.peer_id} received the 'not interested' message from {other_id}."
         self.log_event(message)
 
-    def log_piece_downloaded(self, other_id: int, piece_index: int, num_pieces: int):
+    def log_piece(self, other_id: int, index: int, num_pieces: int):
         '''
         log when a piece finishes downloading and update the piece count
         '''
         message = (
-            f"Peer {self.peer_id} has downloaded the piece {piece_index} "
+            f"Peer {self.peer_id} has downloaded the piece {index} "
             f"from {other_id}. Now the number of pieces it has is {num_pieces}."
         )
         self.log_event(message)
 
-    def log_download_complete(self):
+    def log_complete(self):
         '''
         log when this peer has downloaded the full file
         '''
