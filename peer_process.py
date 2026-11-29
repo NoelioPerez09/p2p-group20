@@ -58,7 +58,6 @@ def active_peer_session(peer_id: int, common_config: dict, all_peers: list[dict]
     # Starts reader and unchoke timer threads, then waits until all peers finish, and lastly shuts down
     ids = [pid["peer_id"] for pid in all_peers]
     num_pieces = common_config["NumberOfPieces"]
-    has_full_initial = num_owned_pieces(local_bitfield, num_pieces) == num_pieces
     state = {
         "lock": threading.Lock(),
         "stop": False,
@@ -78,7 +77,7 @@ def active_peer_session(peer_id: int, common_config: dict, all_peers: list[dict]
         "optimistic_neighbor": None,
         "pending_requests": {},
         "interval_bytes": {pid: 0 for pid in connected.keys()},
-        "logged_complete": has_full_initial,
+        "logged_complete": num_owned_pieces(local_bitfield, num_pieces) == num_pieces,
     }
 
     send_locks = {pid: threading.Lock() for pid in connected.keys()}
@@ -145,9 +144,8 @@ def main():
 
         print(f"Peer {peer_id} connected to peers {sorted(connected)}")
 
-        self_entry = manager.self_info
         num_pieces = common_config["NumberOfPieces"]
-        local_bitfield = create_initial_bitfield(num_pieces, self_entry["has_file"])
+        local_bitfield = create_initial_bitfield(num_pieces, manager.self_info["has_file"])
 
         active_peer_session(peer_id=peer_id, common_config=common_config, all_peers=all_peers,
                             connected=connected, local_bitfield=local_bitfield,

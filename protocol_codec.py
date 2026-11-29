@@ -45,24 +45,20 @@ def decode_handshake(encoded_handshake : bytes) -> int:
 
 def encode_message(msg_type: int, payload: bytes = b"") -> bytes:
     # Encodes a message into bytes for transmission
-    length = 1 + len(payload)
-    header = struct.pack(">IB", length, msg_type)
-    return header + payload
+    return struct.pack(">IB", 1 + len(payload), msg_type) + payload
 
 def decode_message(body: bytes) -> tuple[int, bytes]:
     # Decodes the body of a message (after reading the length)
     msg_type = body[0]
-    payload = body[1:]
 
     if not (0 <= msg_type <= 7):
         raise ValueError(f"Invalid message type: {msg_type}")
 
-    return msg_type, payload
+    return msg_type, body[1:]
 
 def encode_havereq_message(msg_type: int, piece_index: int) -> bytes:
     # Encodes either have messages (type 4) or request messages (type 6)
-    payload = struct.pack(">I", piece_index)
-    return encode_message(msg_type, payload)
+    return encode_message(msg_type, struct.pack(">I", piece_index))
 
 def encode_bitfield_message(bitfield_bytes: bytes) -> bytes:
     # Encodes bitfield messages (type 5)
@@ -70,16 +66,13 @@ def encode_bitfield_message(bitfield_bytes: bytes) -> bytes:
 
 def encode_piece_message(piece_index: int, piece_data: bytes) -> bytes:
     # Encodes piece messages (type 7)
-    payload = struct.pack(">I", piece_index) + piece_data
-    return encode_message(message_type['piece'], payload)
+    return encode_message(message_type['piece'], struct.pack(">I", piece_index) + piece_data)
 
 def recv_framed_message(sock: socket.socket) -> tuple[int, bytes]:
     # Reads one message from stream and returns (msg_type, payload)
-    length_bytes = recv_exact(sock, 4)
-    msg_length = struct.unpack(">I", length_bytes)[0]
+    msg_length = struct.unpack(">I", recv_exact(sock, 4))[0]
 
     if msg_length < 1:
         raise ValueError("Invalid message length")
 
-    body = recv_exact(sock, msg_length)
-    return decode_message(body)
+    return decode_message(recv_exact(sock, msg_length))

@@ -17,8 +17,7 @@ def has_piece(bitfield: bytearray, index: int) -> bool:
     bytearray and False if the contrary is the case
     '''
     byte_index = index // 8
-    bit_offset = index % 8
-    target_bit_mask = 1 << (7 - bit_offset)
+    target_bit_mask = 1 << (7 - index % 8)
 
     return (bitfield[byte_index] & target_bit_mask) != 0
 
@@ -28,8 +27,7 @@ def set_piece(bitfield: bytearray, index: int) -> None:
     in the given bitfield bytearray.
     '''
     byte_index = index // 8
-    bit_offset = index % 8
-    target_bit_mask = 1 << (7 - bit_offset)
+    target_bit_mask = 1 << (7 - index % 8)
 
     bitfield[byte_index] |= target_bit_mask
 
@@ -50,8 +48,7 @@ def store_neigh_bitfield(neigh_bitfields: dict, neigh_id: int,
     num_bytes = (num_pieces + 7) // 8
     if len(bitfield_bytes) != num_bytes:
         raise ValueError("Invalid bitfield length")
-    this_bitfield = bytearray(bitfield_bytes)
-    neigh_bitfields[neigh_id] = this_bitfield
+    neigh_bitfields[neigh_id] = bytearray(bitfield_bytes)
 
 def is_interested_in(bitfield: bytearray,
                      neigh_bitfield: bytearray, num_pieces: int) -> bool:

@@ -4,8 +4,7 @@ def get_piece_size(piece_index: int, file_size: int,
                    piece_size: int) -> int:
     '''Returns how many bytes piece_index should
       have (since the last piece can be shorter)'''
-    offset = piece_index * piece_size
-    remaining = file_size - offset
+    remaining = file_size - piece_index * piece_size
     if remaining <= 0:
         return 0
     if remaining < piece_size:
@@ -17,9 +16,8 @@ def read_piece(peer_id: int, file_name: str, piece_index: int,
     # Reads piece's byte from this peer's file
     expected_len = get_piece_size(piece_index, file_size, piece_size)
     filepath = os.path.join(f"peer_{peer_id}", file_name)
-    offset = piece_index * piece_size
     with open(filepath, "rb") as file:
-        file.seek(offset)
+        file.seek(piece_index * piece_size)
         data = file.read(expected_len)
 
     if len(data) != expected_len:

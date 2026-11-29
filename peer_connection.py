@@ -1,6 +1,5 @@
 import socket
 import struct
-import threading
 import random
 from event_logger import EventLogger
 from peer_state import has_piece, is_interested_in, num_owned_pieces, set_piece, store_neigh_bitfield
@@ -29,29 +28,24 @@ def pick_missing_piece(local_bitfield: bytearray, neigh_bitfield: bytearray,
 def send_to_peer(send_locks: dict, connected: dict,
                  neigh_id: int, msg: bytes) -> None:
     # Sends message to peer using locking mechanism
-    sock = connected[neigh_id]
-    lock = send_locks[neigh_id]
-    with lock:
-        sock.sendall(msg)
+    with send_locks[neigh_id]:
+        connected[neigh_id].sendall(msg)
 
 
 def request_next_piece(state: dict, send_locks: dict,
                        connected: dict, neigh_id: int, msg_types: dict) -> None:
     # Requests one missing piece from neigh_id
-    piece_to_request = None
     with state["lock"]:
         if state["stop"] or neigh_id not in state["unchoked_by"] or neigh_id in state["pending_requests"].values():
             return
 
-        neigh_bitfield = state["neigh_bitfields"][neigh_id]
-        piece_to_request = pick_missing_piece(state["local_bitfield"], neigh_bitfield,
+        piece_to_request = pick_missing_piece(state["local_bitfield"], state["neigh_bitfields"][neigh_id],
                                             state["pending_requests"], state["num_pieces"])
         if piece_to_request is not None:
             state["pending_requests"][piece_to_request] = neigh_id
 
     if piece_to_request is not None:
-        request = encode_havereq_message(msg_types["request"], piece_to_request)
-        send_to_peer(send_locks, connected, neigh_id, request)
+        send_to_peer(send_locks, connected, neigh_id, encode_havereq_message(msg_types["request"], piece_to_request))
 
 
 def incoming_message_handler(msg_type: int, payload: bytes, neigh_id: int,
@@ -103,9 +97,7 @@ def incoming_message_handler(msg_type: int, payload: bytes, neigh_id: int,
         send_interested = False
 
         with state["lock"]:
-            bitfield = state["neigh_bitfields"][neigh_id]
-
-            set_piece(bitfield, piece_index)
+            set_piece(state["neigh_bitfields"][neigh_id], piece_index)
 
             if not has_piece(state["local_bitfield"], piece_index):
                 if neigh_id not in state["we_are_interested_in"]:
@@ -142,22 +134,14 @@ def incoming_message_handler(msg_type: int, payload: bytes, neigh_id: int,
 
     elif msg_type == msg_types["request"]:
         with state["lock"]:
-            allowed = neigh_id in state["unchoked_by_us"]
-            local_bitfield = bytearray(state["local_bitfield"])
-            peer_id = state["peer_id"]
-            file_name = state["file_name"]
-            file_size = state["file_size"]
-            piece_size = state["piece_size"]
+            if neigh_id not in state["unchoked_by_us"]:
+                return
 
-        if not allowed:
-            return
+            if not has_piece(state["local_bitfield"], piece_index):
+                return
 
-        if not has_piece(local_bitfield, piece_index):
-            return
-
-        data = read_piece(peer_id, file_name, piece_index, file_size, piece_size)
-        piece_request = encode_piece_message(piece_index, data)
-        send_to_peer(send_locks, connected, neigh_id, piece_request)
+        data = read_piece(state["peer_id"], state["file_name"], piece_index, state["file_size"], state["piece_size"])
+        send_to_peer(send_locks, connected, neigh_id, encode_piece_message(piece_index, data))
 
     elif msg_type == msg_types["piece"]:
         piece_data = payload[4:]
@@ -167,27 +151,22 @@ def incoming_message_handler(msg_type: int, payload: bytes, neigh_id: int,
                 del state["pending_requests"][piece_index]
 
             have_piece = has_piece(state["local_bitfield"], piece_index)
-            peer_id = state["peer_id"]
-            file_name = state["file_name"]
-            file_size = state["file_size"]
-            piece_size = state["piece_size"]
-            num_pieces = state["num_pieces"]
             state["interval_bytes"][neigh_id] += len(piece_data)
 
         if have_piece:
             request_next_piece(state, send_locks, connected, neigh_id, msg_types)
             return
 
-        write_piece(peer_id, file_name, piece_index, piece_data, file_size, piece_size)
+        write_piece(state["peer_id"], state["file_name"], piece_index, piece_data, state["file_size"], state["piece_size"])
         not_interested_peers = []
 
         with state["lock"]:
             set_piece(state["local_bitfield"], piece_index)
-            owned_count = num_owned_pieces(state["local_bitfield"], num_pieces)
+            owned_count = num_owned_pieces(state["local_bitfield"], state["num_pieces"])
 
             for id, bitfield in state["neigh_bitfields"].items():
                 if id in state["we_are_interested_in"]:
-                    if not is_interested_in(state["local_bitfield"], bitfield, num_pieces):
+                    if not is_interested_in(state["local_bitfield"], bitfield, state["num_pieces"]):
                         state["we_are_interested_in"].discard(id)
                         not_interested_peers.append(id)
 

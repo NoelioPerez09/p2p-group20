@@ -12,8 +12,7 @@ def perform_handshake(sock: socket.socket, peer_id: int, expected_id: int) -> in
     sock.sendall(encode_handshake(peer_id))
 
     #handshake reading
-    received = recv_exact(sock, 32)
-    other_id = decode_handshake(received)
+    other_id = decode_handshake(recv_exact(sock, 32))
 
     #check that peer_id is the one who is the expected one
     if other_id != expected_id:
@@ -23,8 +22,8 @@ def perform_handshake(sock: socket.socket, peer_id: int, expected_id: int) -> in
 
 def perform_incoming_handshake(sock: socket.socket, peer_id: int, allowed_peer_ids: set[int]) -> int:
     '''
-    Handshake exchange with connected peer. 
-    Reads and then checks if ID is on the allowed_peer_ids set. 
+    Handshake exchange with connected peer.
+    Reads and then checks if ID is on the allowed_peer_ids set.
     Returns the other's peer's id
     '''
     #sends handshake first
