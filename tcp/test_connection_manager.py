@@ -1,5 +1,3 @@
-"""Connection manager tests"""
-
 import socket
 import threading
 import time

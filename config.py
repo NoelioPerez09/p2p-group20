@@ -10,30 +10,22 @@ def parse_common_config(path : str ="Common.cfg") -> dict:
     Reads Common.cfg and returns it as a dict.
     '''
     config_dict = dict()
-    try:
-        with open(path, "r") as file:
-            for line in file:
-                curr_line = line.strip().split()
-                if not curr_line:
-                    continue
-                if len(curr_line) != 2:
-                    sys.exit(f"Invalid common config line: '{line.strip()}'")
-                if curr_line[1].isnumeric():
-                    config_dict[curr_line[0]] = int(curr_line[1])
-                else:
-                    config_dict[curr_line[0]] = curr_line[1]
-    except FileNotFoundError:
-        sys.exit(f"Could not find {path}")
+    with open(path, "r") as file:
+        for line in file:
+            curr_line = line.strip().split()
+            if not curr_line:
+                continue
+            key, value = curr_line
+            #Checks if the keys that are supposed to be numers are indeed numbers
+            config_dict[key] = int(value) if key in COMMON_INT_KEYS else value
 
     #exists out if every required key is not be present
     for key in COMMON_KEYS:
         if key not in config_dict:
             sys.exit(f"{path} is missing {key}")
 
-    #Checks if the keys that are supposed to be numers are indeed numbers
-    for key in COMMON_INT_KEYS:
-        if not isinstance(config_dict[key], int):
-            sys.exit(f"{key} must be a whole number")
+    if config_dict["NumberOfPreferredNeighbors"] < 0:
+        sys.exit("NumberOfPreferredNeighbors must be nonnegative")
 
     for key in ["UnchokingInterval", "OptimisticUnchokingInterval", "FileSize", "PieceSize"]:
         if config_dict[key] <= 0:
@@ -48,63 +40,30 @@ def parse_peer_info(path : str ="PeerInfo.cfg") -> list[dict]:
     '''
     config_list = []
     seen_ids = set()
-    try:
-        with open(path, "r") as file:
-            for line in file:
-                curr_line = line.strip().split()
+    with open(path, "r") as file:
+        for line in file:
+            curr_line = line.strip().split()
 
-                if not curr_line:
-                    continue
-                if len(curr_line) != 4:
-                    sys.exit(f"Invalid peer info line: '{line.strip()}'")
-                try:
-                    peer_id = int(curr_line[0])
-                    port = int(curr_line[2])
-                    has_file = int(curr_line[3])
-                except ValueError:
-                    sys.exit(f"Invalid peer info line: '{line.strip()}'")
-                if peer_id <= 0:
-                    sys.exit(f"Peer ID must be positive: {peer_id}")
-                if peer_id in seen_ids:
-                    sys.exit(f"Duplicate peer ID in {path}: {peer_id}")
-                if not 1 <= port <= 65535:
-                    sys.exit(f"Invalid port for peer {peer_id}: {port}")
-                if has_file not in (0, 1):
-                    sys.exit(f"has_file must be 0 or 1 for peer {peer_id}")
-                seen_ids.add(peer_id)
-                curr_dict = dict()
-                curr_dict["peer_id"] = peer_id
-                curr_dict["host"] = curr_line[1]
-                curr_dict["port"] = port
-                curr_dict["has_file"] = bool(has_file)
-                config_list.append(curr_dict)
-    except FileNotFoundError:
-        sys.exit(f"Could not find {path}")
-
-    if not config_list:
-        sys.exit(f"{path} contains no peers")
+            if not curr_line:
+                continue
+            peer_id, host, port, has_file = curr_line
+            peer_id = int(peer_id)
+            port = int(port)
+            has_file = int(has_file)
+            if peer_id in seen_ids:
+                sys.exit(f"Duplicate peer ID in {path}: {peer_id}")
+            if not 1 <= port <= 65535:
+                sys.exit(f"Invalid port for peer {peer_id}: {port}")
+            if has_file not in (0, 1):
+                sys.exit(f"has_file must be 0 or 1 for peer {peer_id}")
+            seen_ids.add(peer_id)
+            curr_dict = dict()
+            curr_dict["peer_id"] = peer_id
+            curr_dict["host"] = host
+            curr_dict["port"] = port
+            curr_dict["has_file"] = bool(has_file)
+            config_list.append(curr_dict)
     return config_list
-
-def peers_before(peer_id: int, all_peers: list[dict]) -> list[dict]:
-    '''
-    Returns the list of peers that appear
-    before the given peer_id in the all_peers dict.
-    '''
-    peers = []
-    for p in all_peers:
-        if p['peer_id'] == peer_id:
-            return peers
-        peers.append(p)
-    raise ValueError(f"Peer {peer_id} is not in the peer info file")
-
-def get_self_info(peer_id: int, all_peers: list[dict]) -> dict:
-    '''
-    Returns this peer's dict from the all_peers list of dicts.
-    '''
-    for p in all_peers:
-        if p['peer_id'] == peer_id:
-            return p
-    raise ValueError(f"Peer {peer_id} is not in the peer info file")
 
 def print_config(common_config: dict, all_peers: list[dict]):
     '''

@@ -1,7 +1,3 @@
-"""Loopback checks for peer TCP connections that allows for multiple processess.
-Run: python3 check_tcp_loopback.py
-"""
-
 import multiprocessing
 from pathlib import Path
 import queue

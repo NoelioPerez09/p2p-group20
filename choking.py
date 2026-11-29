@@ -1,33 +1,23 @@
-import random 
+import random
 
-def select_preferred_neighbors(interested_peers: list[int], download_rates: dict[int, float],
-    k: int, has_complete_file: bool) -> list[int]:
-    # Selects up to k peers (all of which have to be interested) 
-    if k <= 0 or not interested_peers:
-        return []
-    
+def select_preferred_neighbors(interested_peers: list, download_rates: dict[int, float],
+    k: int, has_complete_file: bool) -> list:
+    # Selects up to k peers (all of which have to be interested)
     candidates = list(interested_peers)
-    
-    if len(candidates) <= k:
-        random.shuffle(candidates)
-        return candidates
-    
-    if has_complete_file:
-        random.shuffle(candidates)
-        return candidates[:k]
 
     random.shuffle(candidates)
-    candidates.sort(key=lambda peer_id: download_rates.get(peer_id, 0.0), reverse=True)
+    if not has_complete_file:
+        candidates.sort(key=lambda peer_id: download_rates[peer_id], reverse=True)
     return candidates[:k]
 
-def select_optimistic_neighbor(chocked_interested_peers: list[int]) -> int | None:
-    # Selects randomly a neighbor that is both chocked and interested for optimistic unchocking 
+def select_optimistic_neighbor(chocked_interested_peers: list) -> int | None:
+    # Selects randomly a neighbor that is both chocked and interested for optimistic unchocking
     if not chocked_interested_peers:
         return None
     return random.choice(chocked_interested_peers)
 
-def chocke_changes(neighbor_ids: list[int], previously_unchocked: set[int], preferred_neigh: list[int], 
-                          optimistic_neigh: int | None) -> tuple[list[int], list[int], set[int]]:
+def chocke_changes(neighbor_ids: list, previously_unchocked: set, preferred_neigh: list,
+                          optimistic_neigh: int | None) -> tuple:
     # Computes which neighbors should be chocked and which ones should remain unchocked
     unchocked = set(preferred_neigh)
     if optimistic_neigh is not None:
