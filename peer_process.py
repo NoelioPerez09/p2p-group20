@@ -8,9 +8,9 @@ from handshake import handshake, incoming_handshake
 from tcp import ConnectionManager
 from peer_state import create_bitfield, count_pieces
 from protocol_codec import encode_bitfield_message, message_type
-from completion import complete_file, local_completion, shutdown
+from file_storage import complete_file, local_completion, shutdown
 from peer_connection import peer_reader
-from unchoking_timers import preferred_unchoke, optimistic_unchoke
+from chocking import preferred_unchoke, optimistic_unchoke
 
 
 def connect_earlier(manager: ConnectionManager, logger: EventLogger) -> dict:
