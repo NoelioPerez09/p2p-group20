@@ -2,7 +2,7 @@ import socket
 import threading
 import unittest
 
-from handshake import perform_handshake
+from handshake import handshake
 from tcp.connection_manager import ConnectionManager
 
 
@@ -33,9 +33,9 @@ class TestTCPHandshake(unittest.TestCase):
         def accept_peer():
             try:
                 sock = manager1.accept_next()
-                other_id = perform_handshake(sock, 1001)
+                other_id = handshake(sock, 1001)
 
-                #incoming peer verifier 
+                #incoming peer verifier
                 if other_id != 1002:
                     raise ValueError("Unexpected incoming peer")
 
@@ -52,10 +52,10 @@ class TestTCPHandshake(unittest.TestCase):
             thread.start()
 
             #peer 1002 connects to Peer 1001
-            connections = manager2.connect_to_previous()
+            connections = manager2.connect_previous()
             sock = connections[1001]
 
-            results[1002] = perform_handshake(sock, 1002, 1001)
+            results[1002] = handshake(sock, 1002, 1001)
 
             thread.join(timeout=5)
 

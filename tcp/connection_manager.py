@@ -43,7 +43,7 @@ class ConnectionManager:
             raise
         self.listener = listener
 
-    def connect_to_previous(self) -> dict[int, socket.socket]:
+    def connect_previous(self) -> dict[int, socket.socket]:
         '''Connects once to each earlier peer'''
         if self.listener is None:
             raise RuntimeError("Call start_listening before connecting")

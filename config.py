@@ -6,9 +6,7 @@ COMMON_INT_KEYS = ["NumberOfPreferredNeighbors", "UnchokingInterval",
 COMMON_KEYS = COMMON_INT_KEYS + ["FileName"]
 
 def parse_common_config(path : str ="Common.cfg") -> dict:
-    '''
-    Reads Common.cfg and returns it as a dict.
-    '''
+    # Reads Common.cfg and returns it as a dict
     config_dict = dict()
     with open(path, "r") as file:
         for line in file:
@@ -35,9 +33,7 @@ def parse_common_config(path : str ="Common.cfg") -> dict:
     return config_dict
 
 def parse_peer_info(path : str ="PeerInfo.cfg") -> list[dict]:
-    '''
-    Read PeerInfo.cfg and returns it as a list of dicts.
-    '''
+    # Read PeerInfo.cfg and returns it as a list of dicts
     config_list = []
     seen_ids = set()
     with open(path, "r") as file:
@@ -66,9 +62,7 @@ def parse_peer_info(path : str ="PeerInfo.cfg") -> list[dict]:
     return config_list
 
 def print_config(common_config: dict, all_peers: list[dict]):
-    '''
-    Prints the parsed configuration
-    '''
+    # Prints the parsed configuration
     print("Common config:")
     for key, value in common_config.items():
         print(f"  {key}: {value}")

@@ -28,7 +28,7 @@ def read_piece(peer_id: int, file_name: str, piece_index: int,
 def write_piece(peer_id: int, file_name: str, piece_index: int,
     data: bytes, file_size: int, piece_size: int) -> None:
     expected_len = get_piece_size(piece_index, file_size, piece_size)
-   # Writes the downloaded piece to peer_[peerID]/file_name
+   # Writes the downloaded piece to the peer_[peerID]/file_name folder
     if len(data) != expected_len:
         raise ValueError("Piece's size is not the expected piece size")
 

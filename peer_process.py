@@ -4,26 +4,26 @@ import threading
 import time
 from config import parse_common_config, parse_peer_info
 from event_logger import EventLogger
-from handshake import perform_handshake, perform_incoming_handshake
+from handshake import handshake, incoming_handshake
 from tcp import ConnectionManager
-from peer_state import create_initial_bitfield, num_owned_pieces
+from peer_state import create_bitfield, count_pieces
 from protocol_codec import encode_bitfield_message, message_type
-from completion import all_complete_file, local_completion, shutdown_peer
-from peer_connection import peer_reader, send_to_peer
+from completion import complete_file, local_completion, shutdown
+from peer_connection import peer_reader
 from unchoking_timers import preferred_unchoke, optimistic_unchoke
 
 
-def connect_to_earlier_peers(manager: ConnectionManager, logger: EventLogger) -> dict:
+def connect_earlier(manager: ConnectionManager, logger: EventLogger) -> dict:
     '''
     Opens a connection to every peer listed before this peerg, then handshakes
     with each pear, and lastly logs the connection.
     Returns a dic of [peer_id, connected socket].
     '''
-    outgoing = manager.connect_to_previous()
+    outgoing = manager.connect_previous()
 
     for expected_id, connection in outgoing.items():
         connection.settimeout(manager.timeout)
-        recieved_id = perform_handshake(connection, manager.peer_id, expected_id)
+        recieved_id = handshake(connection, manager.peer_id, expected_id)
         connection.settimeout(None)
 
         logger.log_connection_made(recieved_id)
@@ -31,7 +31,7 @@ def connect_to_earlier_peers(manager: ConnectionManager, logger: EventLogger) ->
     return outgoing
 
 
-def accept_later_peers(manager: ConnectionManager, logger: EventLogger, connected: dict):
+def accept_later(manager: ConnectionManager, logger: EventLogger, connected: dict):
     '''
     Accepts a connection from every peer listed after this peer.
     Reads it first and then check the ID.
@@ -44,14 +44,14 @@ def accept_later_peers(manager: ConnectionManager, logger: EventLogger, connecte
         connection = manager.accept_next()
 
         connection.settimeout(manager.timeout)
-        other_id = perform_incoming_handshake(connection, manager.peer_id, allowed - set(connected))
+        other_id = incoming_handshake(connection, manager.peer_id, allowed - set(connected))
         connection.settimeout(None)
 
         connected[other_id] = connection
         logger.log_connection_received(other_id)
 
 
-def active_peer_session(peer_id: int, common_config: dict, all_peers: list[dict],
+def run_peer(peer_id: int, common_config: dict, all_peers: list[dict],
                         connected: dict, local_bitfield: bytearray,
                         neigh_bitfields: dict, interested_in_us: set, we_are_interested_in: set,
                         logger: EventLogger, msg_types: dict) -> None:
@@ -77,7 +77,7 @@ def active_peer_session(peer_id: int, common_config: dict, all_peers: list[dict]
         "optimistic_neighbor": None,
         "pending_requests": {},
         "interval_bytes": {pid: 0 for pid in connected.keys()},
-        "logged_complete": num_owned_pieces(local_bitfield, num_pieces) == num_pieces,
+        "logged_complete": count_pieces(local_bitfield, num_pieces) == num_pieces,
     }
 
     send_locks = {pid: threading.Lock() for pid in connected.keys()}
@@ -90,10 +90,11 @@ def active_peer_session(peer_id: int, common_config: dict, all_peers: list[dict]
         reader_thread.start()
         threads.append(reader_thread)
 
-    if num_owned_pieces(local_bitfield, num_pieces) > 0:
+    if count_pieces(local_bitfield, num_pieces) > 0:
         bf_msg = encode_bitfield_message(bytes(local_bitfield))
         for neigh_id in list(connected.keys()):
-            send_to_peer(send_locks, connected, neigh_id, bf_msg)
+            with send_locks[neigh_id]:
+                connected[neigh_id].sendall(bf_msg)
 
     preferred_thread = threading.Thread(target=preferred_unchoke, args=(float(common_config["UnchokingInterval"]),
                                                                         state, send_locks,
@@ -108,11 +109,11 @@ def active_peer_session(peer_id: int, common_config: dict, all_peers: list[dict]
     try:
         while True:
             local_completion(state, logger)
-            if all_complete_file(state, ids):
+            if complete_file(state, ids):
                 break
             time.sleep(0.5)
     finally:
-        shutdown_peer(state, connected, threads)
+        shutdown(state, connected, threads)
 
 
 def main():
@@ -139,17 +140,17 @@ def main():
     try:
         manager.start_listening()
 
-        connected = connect_to_earlier_peers(manager, logger)
-        accept_later_peers(manager, logger, connected)
+        connected = connect_earlier(manager, logger)
+        accept_later(manager, logger, connected)
 
         print(f"Peer {peer_id} connected to peers {sorted(connected)}")
 
         num_pieces = common_config["NumberOfPieces"]
-        local_bitfield = create_initial_bitfield(num_pieces, manager.self_info["has_file"])
+        local_bitfield = create_bitfield(num_pieces, manager.self_info["has_file"])
 
-        active_peer_session(peer_id=peer_id, common_config=common_config, all_peers=all_peers,
+        run_peer(peer_id=peer_id, common_config=common_config, all_peers=all_peers,
                             connected=connected, local_bitfield=local_bitfield,
-                            neigh_bitfields={pid: create_initial_bitfield(num_pieces, False) for pid in connected},
+                            neigh_bitfields={pid: create_bitfield(num_pieces, False) for pid in connected},
                             interested_in_us=set(),
                             we_are_interested_in=set(), logger=logger, msg_types=message_type)
 

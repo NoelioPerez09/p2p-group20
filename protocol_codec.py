@@ -68,7 +68,7 @@ def encode_piece_message(piece_index: int, piece_data: bytes) -> bytes:
     # Encodes piece messages (type 7)
     return encode_message(message_type['piece'], struct.pack(">I", piece_index) + piece_data)
 
-def recv_framed_message(sock: socket.socket) -> tuple[int, bytes]:
+def recv_message(sock: socket.socket) -> tuple[int, bytes]:
     # Reads one message from stream and returns (msg_type, payload)
     msg_length = struct.unpack(">I", recv_exact(sock, 4))[0]
 

@@ -2,12 +2,12 @@ import socket
 import struct
 import random
 from event_logger import EventLogger
-from peer_state import has_piece, is_interested_in, num_owned_pieces, set_piece, store_neigh_bitfield
-from protocol_codec import encode_havereq_message, encode_message, encode_piece_message, recv_framed_message
+from peer_state import has_piece, is_interested, count_pieces, set_piece, store_neigh_bitfield
+from protocol_codec import encode_havereq_message, encode_message, encode_piece_message, recv_message
 from file_storage import read_piece, write_piece
 
 
-def pick_missing_piece(local_bitfield: bytearray, neigh_bitfield: bytearray,
+def pick_piece(local_bitfield: bytearray, neigh_bitfield: bytearray,
                        pending_requests: dict, num_pieces: int) -> int | None:
     '''
     Selects a piece hat the neighbor has that we don't at random and returns its index
@@ -25,30 +25,25 @@ def pick_missing_piece(local_bitfield: bytearray, neigh_bitfield: bytearray,
     return random.choice(candidates)
 
 
-def send_to_peer(send_locks: dict, connected: dict,
-                 neigh_id: int, msg: bytes) -> None:
-    # Sends message to peer using locking mechanism
-    with send_locks[neigh_id]:
-        connected[neigh_id].sendall(msg)
-
-
-def request_next_piece(state: dict, send_locks: dict,
+def request_piece(state: dict, send_locks: dict,
                        connected: dict, neigh_id: int, msg_types: dict) -> None:
     # Requests one missing piece from neigh_id
     with state["lock"]:
         if state["stop"] or neigh_id not in state["unchoked_by"] or neigh_id in state["pending_requests"].values():
             return
 
-        piece_to_request = pick_missing_piece(state["local_bitfield"], state["neigh_bitfields"][neigh_id],
+        piece_to_request = pick_piece(state["local_bitfield"], state["neigh_bitfields"][neigh_id],
                                             state["pending_requests"], state["num_pieces"])
         if piece_to_request is not None:
             state["pending_requests"][piece_to_request] = neigh_id
 
     if piece_to_request is not None:
-        send_to_peer(send_locks, connected, neigh_id, encode_havereq_message(msg_types["request"], piece_to_request))
+        msg = encode_havereq_message(msg_types["request"], piece_to_request)
+        with send_locks[neigh_id]:
+            connected[neigh_id].sendall(msg)
 
 
-def incoming_message_handler(msg_type: int, payload: bytes, neigh_id: int,
+def handle_message(msg_type: int, payload: bytes, neigh_id: int,
                              state: dict, send_locks: dict, connected: dict,
                              logger: EventLogger, msg_types: dict) -> None:
     # Message handler for each message type
@@ -75,13 +70,13 @@ def incoming_message_handler(msg_type: int, payload: bytes, neigh_id: int,
         for i in stale_pieces:
             for id in list(connected.keys()):
                 if id != neigh_id:
-                    request_next_piece(state, send_locks, connected, id, msg_types)
+                    request_piece(state, send_locks, connected, id, msg_types)
 
     elif msg_type == msg_types["unchoke"]:
         with state["lock"]:
             state["unchoked_by"].add(neigh_id)
         logger.log_unchoked(neigh_id)
-        request_next_piece(state, send_locks, connected, neigh_id, msg_types)
+        request_piece(state, send_locks, connected, neigh_id, msg_types)
 
     elif msg_type == msg_types["interested"]:
         with state["lock"]:
@@ -107,16 +102,18 @@ def incoming_message_handler(msg_type: int, payload: bytes, neigh_id: int,
         logger.log_have(neigh_id, piece_index)
 
         if send_interested:
-            send_to_peer(send_locks, connected, neigh_id, encode_message(msg_types["interested"]))
+            message = encode_message(msg_types["interested"])
+            with send_locks[neigh_id]:
+                connected[neigh_id].sendall(message)
 
-        request_next_piece(state, send_locks, connected, neigh_id, msg_types)
+        request_piece(state, send_locks, connected, neigh_id, msg_types)
 
     elif msg_type == msg_types["bitfield"]:
         send_interest_request = None
 
         with state["lock"]:
             store_neigh_bitfield(state["neigh_bitfields"], neigh_id, payload, state["num_pieces"])
-            interested = is_interested_in(state["local_bitfield"], state["neigh_bitfields"][neigh_id], state["num_pieces"])
+            interested = is_interested(state["local_bitfield"], state["neigh_bitfields"][neigh_id], state["num_pieces"])
             was_interested = neigh_id in state["we_are_interested_in"]
 
             if interested and not was_interested:
@@ -128,9 +125,10 @@ def incoming_message_handler(msg_type: int, payload: bytes, neigh_id: int,
                 send_interest_request = encode_message(msg_types["not_interested"])
 
         if send_interest_request is not None:
-            send_to_peer(send_locks, connected, neigh_id, send_interest_request)
+            with send_locks[neigh_id]:
+                connected[neigh_id].sendall(send_interest_request)
 
-        request_next_piece(state, send_locks, connected, neigh_id, msg_types)
+        request_piece(state, send_locks, connected, neigh_id, msg_types)
 
     elif msg_type == msg_types["request"]:
         with state["lock"]:
@@ -141,7 +139,9 @@ def incoming_message_handler(msg_type: int, payload: bytes, neigh_id: int,
                 return
 
         data = read_piece(state["peer_id"], state["file_name"], piece_index, state["file_size"], state["piece_size"])
-        send_to_peer(send_locks, connected, neigh_id, encode_piece_message(piece_index, data))
+        message = encode_piece_message(piece_index, data)
+        with send_locks[neigh_id]:
+            connected[neigh_id].sendall(message)
 
     elif msg_type == msg_types["piece"]:
         piece_data = payload[4:]
@@ -154,7 +154,7 @@ def incoming_message_handler(msg_type: int, payload: bytes, neigh_id: int,
             state["interval_bytes"][neigh_id] += len(piece_data)
 
         if have_piece:
-            request_next_piece(state, send_locks, connected, neigh_id, msg_types)
+            request_piece(state, send_locks, connected, neigh_id, msg_types)
             return
 
         write_piece(state["peer_id"], state["file_name"], piece_index, piece_data, state["file_size"], state["piece_size"])
@@ -162,11 +162,11 @@ def incoming_message_handler(msg_type: int, payload: bytes, neigh_id: int,
 
         with state["lock"]:
             set_piece(state["local_bitfield"], piece_index)
-            owned_count = num_owned_pieces(state["local_bitfield"], state["num_pieces"])
+            owned_count = count_pieces(state["local_bitfield"], state["num_pieces"])
 
             for id, bitfield in state["neigh_bitfields"].items():
                 if id in state["we_are_interested_in"]:
-                    if not is_interested_in(state["local_bitfield"], bitfield, state["num_pieces"]):
+                    if not is_interested(state["local_bitfield"], bitfield, state["num_pieces"]):
                         state["we_are_interested_in"].discard(id)
                         not_interested_peers.append(id)
 
@@ -174,13 +174,15 @@ def incoming_message_handler(msg_type: int, payload: bytes, neigh_id: int,
 
         have_response = encode_havereq_message(msg_types["have"], piece_index)
         for id in list(connected.keys()):
-            send_to_peer(send_locks, connected, id, have_response)
+            with send_locks[id]:
+                connected[id].sendall(have_response)
 
         not_interested_response = encode_message(msg_types["not_interested"])
         for id in not_interested_peers:
-            send_to_peer(send_locks, connected, id, not_interested_response)
+            with send_locks[id]:
+                connected[id].sendall(not_interested_response)
 
-        request_next_piece(state, send_locks, connected, neigh_id, msg_types)
+        request_piece(state, send_locks, connected, neigh_id, msg_types)
 
 
 def peer_reader(neigh_id: int, sock: socket.socket, state: dict,
@@ -192,8 +194,8 @@ def peer_reader(neigh_id: int, sock: socket.socket, state: dict,
             with state["lock"]:
                 if state["stop"]:
                     break
-            msg_type, payload = recv_framed_message(sock)
-            incoming_message_handler(msg_type, payload, neigh_id, state, send_locks, connected, logger, msg_types)
+            msg_type, payload = recv_message(sock)
+            handle_message(msg_type, payload, neigh_id, state, send_locks, connected, logger, msg_types)
 
     except (OSError, EOFError, ValueError):
         pass

@@ -65,12 +65,12 @@ class TestEventLogger(unittest.TestCase):
         entries = self.read_log(1001)
         self.assertEqual(len(entries), 2)
 
-    def test_separate_peer_logs(self):
+    def test_separate_logs(self):
         second_logger = EventLogger(1002)
 
         self.logger.log_connection_made(1002)
         second_logger.log_connection_received(1001)
-        
+
         first_entries = self.read_log(1001)
         second_entries = self.read_log(1002)
 
@@ -80,7 +80,7 @@ class TestEventLogger(unittest.TestCase):
         self.assertIn("Peer 1002 is connected from", second_entries[0])
 
 
-    def test_remaining_log_events(self):
+    def test_remaining_events(self):
         '''
         test the new logging messages
         '''
@@ -119,4 +119,4 @@ class TestEventLogger(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
-                         
+

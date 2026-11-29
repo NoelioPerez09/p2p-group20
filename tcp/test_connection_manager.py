@@ -14,7 +14,7 @@ def peers():
 
 
 class ConnectionManagerTests(unittest.TestCase):
-    def test_config_order_and_no_input_changes(self):
+    def test_config_order(self):
         records = peers()
         manager = ConnectionManager(1001, records)
         self.assertEqual([p["peer_id"] for p in manager.previous_peers], [1003])
@@ -40,14 +40,14 @@ class ConnectionManagerTests(unittest.TestCase):
             with self.subTest(timeout=timeout), self.assertRaises(ValueError):
                 ConnectionManager(1001, peers(), timeout)
 
-    def test_operations_require_listener(self):
+    def test_listener_required(self):
         manager = ConnectionManager(1001, peers())
-        for operation in [manager.accept_next, manager.connect_to_previous]:
+        for operation in [manager.accept_next, manager.connect_previous]:
             with self.assertRaises(RuntimeError):
                 operation()
 
     @patch("tcp.connection_manager.socket.socket")
-    def test_listener_bind_and_idempotence(self, factory):
+    def test_listener_bind(self, factory):
         manager = ConnectionManager(1001, peers())
         manager.start_listening("127.0.0.1")
         manager.start_listening()
@@ -57,7 +57,7 @@ class ConnectionManagerTests(unittest.TestCase):
         manager.close()
 
     @patch("tcp.connection_manager.socket.socket")
-    def test_bind_failure_closes_listener(self, factory):
+    def test_bind_failure(self, factory):
         factory.return_value.bind.side_effect = OSError("address in use")
         manager = ConnectionManager(1001, peers())
         with self.assertRaises(OSError):
@@ -66,23 +66,23 @@ class ConnectionManagerTests(unittest.TestCase):
         self.assertIsNone(manager.listener)
 
     @patch("tcp.connection_manager.socket.socket")
-    def test_connect_order_no_duplicates_and_blocking_result(self, factory):
+    def test_connect_order(self, factory):
         listener, first, second = Mock(), Mock(), Mock()
         factory.side_effect = [listener, first, second]
         manager = ConnectionManager(1002, peers())
         manager.start_listening()
-        result = manager.connect_to_previous()
+        result = manager.connect_previous()
         self.assertEqual(list(result), [1003, 1001])
         first.connect.assert_called_once_with(("127.0.0.1", 6101))
         second.connect.assert_called_once_with(("127.0.0.1", 6102))
         self.assertEqual(first.settimeout.call_args_list[-1].args, (None,))
-        self.assertEqual(manager.connect_to_previous(), result)
+        self.assertEqual(manager.connect_previous(), result)
         result.clear()
         self.assertEqual(len(manager.outgoing), 2)
         manager.close()
 
     @patch("tcp.connection_manager.socket.socket")
-    def test_connect_failure_rolls_back_all_sockets(self, factory):
+    def test_connect_rollback(self, factory):
         listener, first, second = Mock(), Mock(), Mock()
         factory.side_effect = [listener, first, second]
         second.connect.side_effect = ConnectionRefusedError()
@@ -92,14 +92,14 @@ class ConnectionManagerTests(unittest.TestCase):
         listener.accept.return_value = (accepted, ("127.0.0.1", 45678))
         manager.accept_next()
         with self.assertRaises(ConnectionRefusedError):
-            manager.connect_to_previous()
+            manager.connect_previous()
         for connection in [listener, first, second, accepted]:
             connection.close.assert_called_once()
         self.assertEqual(manager.outgoing, {})
         self.assertEqual(manager.accepted, [])
         self.assertIsNone(manager.listener)
 
-    def test_accept_returns_unidentified_socket(self):
+    def test_accept_socket(self):
         manager = ConnectionManager(1001, peers())
         manager.listener = Mock()
         incoming = Mock()
@@ -110,7 +110,7 @@ class ConnectionManagerTests(unittest.TestCase):
         incoming.settimeout.assert_called_once_with(None)
         manager.close()
 
-    def test_accept_timeout_keeps_listener(self):
+    def test_accept_timeout(self):
         manager = ConnectionManager(1001, peers())
         listener = Mock()
         manager.listener = listener
@@ -120,7 +120,7 @@ class ConnectionManagerTests(unittest.TestCase):
         self.assertIs(manager.listener, listener)
         manager.close()
 
-    def test_accepted_socket_setup_failure_closes_socket(self):
+    def test_accept_failure(self):
         manager = ConnectionManager(1001, peers())
         manager.listener = Mock()
         incoming = Mock()
@@ -132,7 +132,7 @@ class ConnectionManagerTests(unittest.TestCase):
         self.assertEqual(manager.accepted, [])
         manager.close()
 
-    def test_close_is_idempotent_after_disconnect(self):
+    def test_close_idempotence(self):
         manager = ConnectionManager(1001, peers())
         connection = Mock()
         connection.shutdown.side_effect = OSError("already disconnected")
@@ -141,7 +141,7 @@ class ConnectionManagerTests(unittest.TestCase):
         manager.close()
         connection.close.assert_called_once()
 
-    def test_close_error_does_not_skip_remaining_sockets(self):
+    def test_close_errors(self):
         manager = ConnectionManager(1001, peers())
         first, second, listener = Mock(), Mock(), Mock()
         first.close.side_effect = OSError("socket close failed")
@@ -156,7 +156,7 @@ class ConnectionManagerTests(unittest.TestCase):
         self.assertEqual(manager.accepted, [])
         self.assertIsNone(manager.listener)
 
-    def test_real_ipv4_connection_and_cleanup(self):
+    def test_ipv4_connection(self):
         manager = ConnectionManager(1001, peers(), timeout=1)
         # Testing out for port 0 (OS port)
         manager.self_info["port"] = 0
@@ -177,8 +177,8 @@ class ConnectionManagerTests(unittest.TestCase):
             client.close()
             manager.close()
 
-    def test_missing_earlier_peer_is_bounded_and_cleans_up(self):
-        # One peer listens and the other reservers the port. 
+    def test_missing_peer(self):
+        # One peer listens and the other reservers the port.
         with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as earlier, \
                 socket.socket(socket.AF_INET, socket.SOCK_STREAM) as missing:
             earlier.bind(("127.0.0.1", 0))
@@ -197,7 +197,7 @@ class ConnectionManagerTests(unittest.TestCase):
                 incoming = manager.accept_next()
                 began = time.monotonic()
                 with self.assertRaises(OSError):
-                    manager.connect_to_previous()
+                    manager.connect_previous()
                 elapsed = time.monotonic() - began
                 self.assertLess(elapsed, 3, "Connect failure exceeded test deadline")
                 self.assertIsNone(manager.listener)
@@ -220,7 +220,7 @@ class ConnectionManagerTests(unittest.TestCase):
 
 
 class ExactReadTests(unittest.TestCase):
-    def test_fragmented_read_and_no_overread(self):
+    def test_fragmented_read(self):
         connection = Mock()
         connection.recv.side_effect = [b"a", b"bc", b"d"]
         self.assertEqual(recv_exact(connection, 4), b"abcd")
@@ -235,17 +235,17 @@ class ExactReadTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             recv_exact(Mock(), -1)
 
-    def test_eof_before_or_during_read(self):
+    def test_recv_eof(self):
         for chunks in [[b""], [b"ab", b""]]:
             with self.subTest(chunks=chunks), self.assertRaises(EOFError):
                 recv_exact(Mock(recv=Mock(side_effect=chunks)), 4)
 
-    def test_timeout_and_reset_propagate(self):
+    def test_recv_errors(self):
         for error in [TimeoutError, ConnectionResetError]:
             with self.subTest(error=error), self.assertRaises(error):
                 recv_exact(Mock(recv=Mock(side_effect=error())), 4)
 
-    def test_real_partial_io_and_early_disconnect(self):
+    def test_partial_io(self):
         left, right = socket.socketpair()
         left.settimeout(2)
         right.settimeout(2)

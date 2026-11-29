@@ -9,7 +9,7 @@ import time
 
 from tcp import ConnectionManager, recv_exact
 from event_logger import EventLogger
-from handshake import perform_handshake
+from handshake import handshake
 from protocol_codec import encode_handshake, decode_handshake
 
 
@@ -22,19 +22,19 @@ def worker(peer_id, records, barrier, results, log_directory, started=None):
         if started is None:
             barrier.wait(timeout=15)
         else:
-            # Continue directly into real connect/accept work while later peers do not exist yet. 
+            # Continue directly into real connect/accept work while later peers do not exist yet.
             started.put(peer_id)
-        outgoing = manager.connect_to_previous()
+        outgoing = manager.connect_previous()
         identified = dict(outgoing)
         for expected, connection in outgoing.items():
             connection.settimeout(10)
-            perform_handshake(connection, peer_id, expected)
+            handshake(connection, peer_id, expected)
             logger.log_connection_made(expected)
         allowed = {p["peer_id"] for p in manager.later_peers}
         for _ in allowed:
             connection = manager.accept_next()
             connection.settimeout(10)
-            # As of this point, identity of incoming peer is currently uknown. 
+            # As of this point, identity of incoming peer is currently uknown.
             handshake = encode_handshake(peer_id)
             connection.sendall(handshake[:7])
             connection.sendall(handshake[7:])
@@ -72,7 +72,7 @@ def worker(peer_id, records, barrier, results, log_directory, started=None):
 
 
 def check(count, staggered=False):
-    # Reserve distinct ports and selects them. Then it releases for child processes. 
+    # Reserve distinct ports and selects them. Then it releases for child processes.
     reservations = [socket.socket(socket.AF_INET, socket.SOCK_STREAM) for _ in range(count)]
     try:
         for reservation in reservations:

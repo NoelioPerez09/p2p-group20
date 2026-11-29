@@ -1,4 +1,4 @@
-def create_initial_bitfield(num_pieces: int, has_file: bool) -> bytearray:
+def create_bitfield(num_pieces: int, has_file: bool) -> bytearray:
     # Creates the initial bitfield bytearray for a peer.
     num_bytes = (num_pieces + 7) // 8
     bitfield = bytearray(num_bytes)
@@ -31,7 +31,7 @@ def set_piece(bitfield: bytearray, index: int) -> None:
 
     bitfield[byte_index] |= target_bit_mask
 
-def num_owned_pieces(bitfield: bytearray, num_pieces: int) -> int:
+def count_pieces(bitfield: bytearray, num_pieces: int) -> int:
     '''
     Calculates and returns the number of pieces currently owned
     according to the input bitfield bytearray
@@ -50,7 +50,7 @@ def store_neigh_bitfield(neigh_bitfields: dict, neigh_id: int,
         raise ValueError("Invalid bitfield length")
     neigh_bitfields[neigh_id] = bytearray(bitfield_bytes)
 
-def is_interested_in(bitfield: bytearray,
+def is_interested(bitfield: bytearray,
                      neigh_bitfield: bytearray, num_pieces: int) -> bool:
     '''
     Returns True if this peer should be interested in a neighbor's data

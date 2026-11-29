@@ -3,7 +3,7 @@ import socket
 from protocol_codec import encode_handshake, decode_handshake
 from tcp import recv_exact
 
-def perform_handshake(sock: socket.socket, peer_id: int, expected_id: int) -> int:
+def handshake(sock: socket.socket, peer_id: int, expected_id: int) -> int:
     '''
     Exchanges handshakes with another peer and verifies
     it is indeed the correct peer the one for which it is connected to.
@@ -20,7 +20,7 @@ def perform_handshake(sock: socket.socket, peer_id: int, expected_id: int) -> in
 
     return other_id
 
-def perform_incoming_handshake(sock: socket.socket, peer_id: int, allowed_peer_ids: set[int]) -> int:
+def incoming_handshake(sock: socket.socket, peer_id: int, allowed_peer_ids: set[int]) -> int:
     '''
     Handshake exchange with connected peer.
     Reads and then checks if ID is on the allowed_peer_ids set.

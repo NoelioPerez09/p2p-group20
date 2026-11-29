@@ -4,7 +4,7 @@ import threading
 
 from protocol_codec import encode_handshake
 
-from handshake import perform_handshake
+from handshake import handshake
 
 class TestHandshake(unittest.TestCase):
 
@@ -19,14 +19,14 @@ class TestHandshake(unittest.TestCase):
             sock2.sendall(
                 __import__("protocol_codec").encode_handshake(1002)
             )
-            result = perform_handshake(sock1, 1001, 1002)
+            result = handshake(sock1, 1001, 1002)
 
             self.assertEqual(result, 1002)
         finally:
             sock1.close()
             sock2.close()
 
-    def test_two_way_handshake(self):
+    def test_mutual_handshake(self):
         '''
         tests two way handshake
         '''
@@ -36,7 +36,7 @@ class TestHandshake(unittest.TestCase):
 
         def run_peer(sock, peer_id, expected_id):
             try:
-                results[peer_id] = perform_handshake(
+                results[peer_id] = handshake(
                     sock, peer_id, expected_id
                 )
             except Exception as error:
@@ -60,7 +60,7 @@ class TestHandshake(unittest.TestCase):
         self.assertEqual(results[1001], 1002)
         self.assertEqual(results[1002], 1001)
 
-    def test_wrong_peer_id(self):
+    def test_wrong_peer(self):
         '''
         Tests that unexpected peer with unexpected peer_id is rejected
         '''
@@ -71,7 +71,7 @@ class TestHandshake(unittest.TestCase):
             sock2.sendall(encode_handshake(1003))
 
             with self.assertRaises(ValueError):
-                perform_handshake(sock1, 1001, 1002)
+                handshake(sock1, 1001, 1002)
         finally:
             sock1.close()
             sock2.close()
@@ -88,7 +88,7 @@ class TestHandshake(unittest.TestCase):
             sock2.shutdown(socket.SHUT_WR)
 
             with self.assertRaises(EOFError):
-                perform_handshake(sock1, 1001, 1002)
+                handshake(sock1, 1001, 1002)
         finally:
             sock1.close()
             sock2.close()
