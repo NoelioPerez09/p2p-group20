@@ -56,17 +56,18 @@ def local_completion(state: dict, logger: EventLogger) -> None:
 
 def complete_file(state: dict, all_peer_ids: list) -> bool:
     # Returns True when all configured peers have the full file and false if the contrary is the case
-    with state["lock"]:
-        if count_pieces(state["local_bitfield"], state["num_pieces"]) != state["num_pieces"]:
-            return False
-
-        for peer_id in all_peer_ids:
-            if peer_id == state["peer_id"]:
-                continue
-            if count_pieces(state["neigh_bitfields"][peer_id], state["num_pieces"]) != state["num_pieces"]:
+    with state["publish_lock"]:
+        with state["lock"]:
+            if count_pieces(state["local_bitfield"], state["num_pieces"]) != state["num_pieces"]:
                 return False
 
-    return True
+            for peer_id in all_peer_ids:
+                if peer_id == state["peer_id"]:
+                    continue
+                if peer_id not in state["neigh_bitfields"] or count_pieces(state["neigh_bitfields"][peer_id], state["num_pieces"]) != state["num_pieces"]:
+                    return False
+
+        return True
 
 
 def shutdown(state: dict, connected: dict,

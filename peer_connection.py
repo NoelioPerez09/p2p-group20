@@ -89,98 +89,102 @@ def handle_message(msg_type: int, payload: bytes, neigh_id: int,
         logger.log_not_interested(neigh_id)
 
     elif msg_type == msg_types["have"]:
-        send_interested = False
+        with state["publish_lock"]:
+            send_interested = False
 
-        with state["lock"]:
-            set_piece(state["neigh_bitfields"][neigh_id], piece_index)
+            with state["lock"]:
+                set_piece(state["neigh_bitfields"][neigh_id], piece_index)
 
-            if not has_piece(state["local_bitfield"], piece_index):
-                if neigh_id not in state["we_are_interested_in"]:
-                    state["we_are_interested_in"].add(neigh_id)
-                    send_interested = True
+                if not has_piece(state["local_bitfield"], piece_index):
+                    if neigh_id not in state["we_are_interested_in"]:
+                        state["we_are_interested_in"].add(neigh_id)
+                        send_interested = True
 
-        logger.log_have(neigh_id, piece_index)
+            logger.log_have(neigh_id, piece_index)
 
-        if send_interested:
-            message = encode_message(msg_types["interested"])
-            with send_locks[neigh_id]:
-                connected[neigh_id].sendall(message)
+            if send_interested:
+                message = encode_message(msg_types["interested"])
+                with send_locks[neigh_id]:
+                    connected[neigh_id].sendall(message)
 
-        request_piece(state, send_locks, connected, neigh_id, msg_types)
+            request_piece(state, send_locks, connected, neigh_id, msg_types)
 
     elif msg_type == msg_types["bitfield"]:
-        send_interest_request = None
+        with state["publish_lock"]:
+            send_interest_request = None
 
-        with state["lock"]:
-            store_neigh_bitfield(state["neigh_bitfields"], neigh_id, payload, state["num_pieces"])
-            interested = is_interested(state["local_bitfield"], state["neigh_bitfields"][neigh_id], state["num_pieces"])
-            was_interested = neigh_id in state["we_are_interested_in"]
+            with state["lock"]:
+                store_neigh_bitfield(state["neigh_bitfields"], neigh_id, payload, state["num_pieces"])
+                interested = is_interested(state["local_bitfield"], state["neigh_bitfields"][neigh_id], state["num_pieces"])
+                if interested:
+                    state["we_are_interested_in"].add(neigh_id)
+                    send_interest_request = encode_message(msg_types["interested"])
 
-            if interested and not was_interested:
-                state["we_are_interested_in"].add(neigh_id)
-                send_interest_request = encode_message(msg_types["interested"])
+                else:
+                    state["we_are_interested_in"].discard(neigh_id)
+                    send_interest_request = encode_message(msg_types["not_interested"])
 
-            elif not interested and was_interested:
-                state["we_are_interested_in"].discard(neigh_id)
-                send_interest_request = encode_message(msg_types["not_interested"])
+            if send_interest_request is not None:
+                with send_locks[neigh_id]:
+                    connected[neigh_id].sendall(send_interest_request)
 
-        if send_interest_request is not None:
-            with send_locks[neigh_id]:
-                connected[neigh_id].sendall(send_interest_request)
-
-        request_piece(state, send_locks, connected, neigh_id, msg_types)
+            request_piece(state, send_locks, connected, neigh_id, msg_types)
 
     elif msg_type == msg_types["request"]:
-        with state["lock"]:
-            if neigh_id not in state["unchoked_by_us"]:
-                return
+        with state["choke_lock"]:
+            with state["lock"]:
+                if neigh_id not in state["unchoked_by_us"]:
+                    return
 
-            if not has_piece(state["local_bitfield"], piece_index):
-                return
+                if not has_piece(state["local_bitfield"], piece_index):
+                    return
 
-        data = read_piece(state["peer_id"], state["file_name"], piece_index, state["file_size"], state["piece_size"])
-        message = encode_piece_message(piece_index, data)
-        with send_locks[neigh_id]:
-            connected[neigh_id].sendall(message)
+            data = read_piece(state["peer_id"], state["file_name"], piece_index, state["file_size"], state["piece_size"])
+            message = encode_piece_message(piece_index, data)
+            with send_locks[neigh_id]:
+                connected[neigh_id].sendall(message)
 
     elif msg_type == msg_types["piece"]:
         piece_data = payload[4:]
 
-        with state["lock"]:
-            if state["pending_requests"].get(piece_index) == neigh_id:
-                del state["pending_requests"][piece_index]
+        with state["publish_lock"]:
+            with state["lock"]:
+                have_piece = has_piece(state["local_bitfield"], piece_index)
+                state["interval_bytes"][neigh_id] += len(piece_data)
 
-            have_piece = has_piece(state["local_bitfield"], piece_index)
-            state["interval_bytes"][neigh_id] += len(piece_data)
+            if have_piece:
+                with state["lock"]:
+                    if state["pending_requests"].get(piece_index) == neigh_id:
+                        del state["pending_requests"][piece_index]
+                request_piece(state, send_locks, connected, neigh_id, msg_types)
+                return
 
-        if have_piece:
-            request_piece(state, send_locks, connected, neigh_id, msg_types)
-            return
+            not_interested_peers = []
 
-        write_piece(state["peer_id"], state["file_name"], piece_index, piece_data, state["file_size"], state["piece_size"])
-        not_interested_peers = []
+            with state["lock"]:
+                write_piece(state["peer_id"], state["file_name"], piece_index, piece_data, state["file_size"], state["piece_size"])
+                set_piece(state["local_bitfield"], piece_index)
+                if state["pending_requests"].get(piece_index) == neigh_id:
+                    del state["pending_requests"][piece_index]
+                owned_count = count_pieces(state["local_bitfield"], state["num_pieces"])
 
-        with state["lock"]:
-            set_piece(state["local_bitfield"], piece_index)
-            owned_count = count_pieces(state["local_bitfield"], state["num_pieces"])
+                for id, bitfield in state["neigh_bitfields"].items():
+                    if id in state["we_are_interested_in"]:
+                        if not is_interested(state["local_bitfield"], bitfield, state["num_pieces"]):
+                            state["we_are_interested_in"].discard(id)
+                            not_interested_peers.append(id)
 
-            for id, bitfield in state["neigh_bitfields"].items():
-                if id in state["we_are_interested_in"]:
-                    if not is_interested(state["local_bitfield"], bitfield, state["num_pieces"]):
-                        state["we_are_interested_in"].discard(id)
-                        not_interested_peers.append(id)
+            logger.log_piece_downloaded(neigh_id, piece_index, owned_count)
 
-        logger.log_piece_downloaded(neigh_id, piece_index, owned_count)
+            have_response = encode_havereq_message(msg_types["have"], piece_index)
+            for id in list(connected.keys()):
+                with send_locks[id]:
+                    connected[id].sendall(have_response)
 
-        have_response = encode_havereq_message(msg_types["have"], piece_index)
-        for id in list(connected.keys()):
-            with send_locks[id]:
-                connected[id].sendall(have_response)
-
-        not_interested_response = encode_message(msg_types["not_interested"])
-        for id in not_interested_peers:
-            with send_locks[id]:
-                connected[id].sendall(not_interested_response)
+            not_interested_response = encode_message(msg_types["not_interested"])
+            for id in not_interested_peers:
+                with send_locks[id]:
+                    connected[id].sendall(not_interested_response)
 
         request_piece(state, send_locks, connected, neigh_id, msg_types)
 

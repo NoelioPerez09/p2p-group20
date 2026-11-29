@@ -2,6 +2,7 @@ import socket
 import sys
 import threading
 import time
+from functools import partial
 from config import parse_common_config, parse_peer_info
 from event_logger import EventLogger
 from handshake import handshake, incoming_handshake
@@ -13,25 +14,28 @@ from peer_connection import peer_reader
 from chocking import preferred_unchoke, optimistic_unchoke
 
 
-def connect_earlier(manager: ConnectionManager, logger: EventLogger) -> dict:
+def connect_earlier(manager: ConnectionManager, logger: EventLogger, add_peer: partial) -> dict:
     '''
     Opens a connection to every peer listed before this peerg, then handshakes
     with each pear, and lastly logs the connection.
     Returns a dic of [peer_id, connected socket].
     '''
-    outgoing = manager.connect_previous()
-
-    for expected_id, connection in outgoing.items():
-        connection.settimeout(manager.timeout)
-        recieved_id = handshake(connection, manager.peer_id, expected_id)
-        connection.settimeout(None)
-
-        logger.log_connection_made(recieved_id)
-
-    return outgoing
+    return manager.connect_previous(partial(on_connect, manager=manager, logger=logger, add_peer=add_peer))
 
 
-def accept_later(manager: ConnectionManager, logger: EventLogger, connected: dict):
+def on_connect(expected_id: int, connection: socket.socket, manager: ConnectionManager,
+               logger: EventLogger, add_peer: partial) -> None:
+    # Handshakes with the newly connected peer and starts its reader
+    connection.settimeout(manager.timeout)
+    recieved_id = handshake(connection, manager.peer_id, expected_id)
+    connection.settimeout(None)
+
+    logger.log_connection_made(recieved_id)
+    add_peer(recieved_id, connection)
+
+
+def accept_later(manager: ConnectionManager, logger: EventLogger, connected: dict,
+                 add_peer: partial, state: dict):
     '''
     Accepts a connection from every peer listed after this peer.
     Reads it first and then check the ID.
@@ -39,27 +43,60 @@ def accept_later(manager: ConnectionManager, logger: EventLogger, connected: dic
     '''
     allowed = {peer["peer_id"] for peer in manager.later_peers}
 
-    manager.listener.settimeout(None)
-    for i in allowed:
-        connection = manager.accept_next()
+    try:
+        manager.listener.settimeout(None)
+        for i in range(len(allowed)):
+            connection = manager.accept_next()
 
-        connection.settimeout(manager.timeout)
-        other_id = incoming_handshake(connection, manager.peer_id, allowed - set(connected))
-        connection.settimeout(None)
+            connection.settimeout(manager.timeout)
+            other_id = incoming_handshake(connection, manager.peer_id, allowed)
+            allowed.remove(other_id)
+            connection.settimeout(None)
 
-        connected[other_id] = connection
-        logger.log_connection_received(other_id)
+            logger.log_connection_received(other_id)
+            add_peer(other_id, connection)
+    except (OSError, EOFError, ValueError) as error:
+        with state["lock"]:
+            state["connection_error"] = error
+
+
+def add_peer(neigh_id: int, sock: socket.socket, state: dict, send_locks: dict,
+             connected: dict, logger: EventLogger, msg_types: dict, threads: list) -> None:
+    # Sends the initial bitfield and starts the reader for this peer
+    with state["publish_lock"]:
+        with state["lock"]:
+            if state["stop"]:
+                return
+            bitfield = bytes(state["local_bitfield"])
+
+        if count_pieces(bitfield, state["num_pieces"]) > 0:
+            sock.sendall(encode_bitfield_message(bitfield))
+
+        with state["lock"]:
+            state["neigh_bitfields"][neigh_id] = create_bitfield(state["num_pieces"], False)
+            send_locks[neigh_id] = threading.Lock()
+            state["interval_bytes"][neigh_id] = 0
+            connected[neigh_id] = sock
+
+        reader_thread = threading.Thread(target=peer_reader,
+                                    args=(neigh_id, sock, state, send_locks, connected, logger, msg_types),
+                                    daemon=True)
+        threads.append(reader_thread)
+        reader_thread.start()
 
 
 def run_peer(peer_id: int, common_config: dict, all_peers: list[dict],
                         connected: dict, local_bitfield: bytearray,
                         neigh_bitfields: dict, interested_in_us: set, we_are_interested_in: set,
-                        logger: EventLogger, msg_types: dict) -> None:
+                        logger: EventLogger, msg_types: dict, manager: ConnectionManager) -> None:
     # Starts reader and unchoke timer threads, then waits until all peers finish, and lastly shuts down
     ids = [pid["peer_id"] for pid in all_peers]
     num_pieces = common_config["NumberOfPieces"]
     state = {
         "lock": threading.Lock(),
+        "publish_lock": threading.Lock(),
+        "choke_lock": threading.Lock(),
+        "connection_error": None,
         "stop": False,
         "peer_id": peer_id,
         "file_name": common_config["FileName"],
@@ -83,18 +120,8 @@ def run_peer(peer_id: int, common_config: dict, all_peers: list[dict],
     send_locks = {pid: threading.Lock() for pid in connected.keys()}
     threads = []
 
-    for neigh_id, sock in connected.items():
-        reader_thread = threading.Thread(target=peer_reader,
-                                    args=(neigh_id, sock, state, send_locks, connected, logger, msg_types),
-                                    daemon=True)
-        reader_thread.start()
-        threads.append(reader_thread)
-
-    if count_pieces(local_bitfield, num_pieces) > 0:
-        bf_msg = encode_bitfield_message(bytes(local_bitfield))
-        for neigh_id in list(connected.keys()):
-            with send_locks[neigh_id]:
-                connected[neigh_id].sendall(bf_msg)
+    register_peer = partial(add_peer, state=state, send_locks=send_locks, connected=connected,
+                            logger=logger, msg_types=msg_types, threads=threads)
 
     preferred_thread = threading.Thread(target=preferred_unchoke, args=(float(common_config["UnchokingInterval"]),
                                                                         state, send_locks,
@@ -106,8 +133,15 @@ def run_peer(peer_id: int, common_config: dict, all_peers: list[dict],
     optimistic_thread.start()
     threads.extend([preferred_thread, optimistic_thread])
 
+    accept_thread = threading.Thread(target=accept_later, args=(manager, logger, connected, register_peer, state), daemon=True)
+    accept_thread.start()
+
     try:
+        connect_earlier(manager, logger, register_peer)
         while True:
+            with state["lock"]:
+                if state["connection_error"] is not None:
+                    raise state["connection_error"]
             local_completion(state, logger)
             if complete_file(state, ids):
                 break
@@ -140,10 +174,7 @@ def main():
     try:
         manager.start_listening()
 
-        connected = connect_earlier(manager, logger)
-        accept_later(manager, logger, connected)
-
-        print(f"Peer {peer_id} connected to peers {sorted(connected)}")
+        connected = {}
 
         num_pieces = common_config["NumberOfPieces"]
         local_bitfield = create_bitfield(num_pieces, manager.self_info["has_file"])
@@ -152,7 +183,7 @@ def main():
                             connected=connected, local_bitfield=local_bitfield,
                             neigh_bitfields={pid: create_bitfield(num_pieces, False) for pid in connected},
                             interested_in_us=set(),
-                            we_are_interested_in=set(), logger=logger, msg_types=message_type)
+                            we_are_interested_in=set(), logger=logger, msg_types=message_type, manager=manager)
 
     except (OSError, EOFError, ValueError) as error:
         print(f"Peer {peer_id} failed: {error}", file=sys.stderr)

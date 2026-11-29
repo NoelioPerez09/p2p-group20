@@ -1,4 +1,5 @@
 import socket
+from functools import partial
 
 
 def recv_exact(connection: socket.socket, size: int) -> bytes:
@@ -43,7 +44,7 @@ class ConnectionManager:
             raise
         self.listener = listener
 
-    def connect_previous(self) -> dict[int, socket.socket]:
+    def connect_previous(self, on_connect: partial | None = None) -> dict[int, socket.socket]:
         '''Connects once to each earlier peer'''
         if self.listener is None:
             raise RuntimeError("Call start_listening before connecting")
@@ -60,6 +61,8 @@ class ConnectionManager:
                 connection.close()
                 raise
             self.outgoing[other_id] = connection
+            if on_connect is not None:
+                on_connect(other_id, connection)
         return dict(self.outgoing)
 
     def accept_next(self) -> socket.socket:
