@@ -75,12 +75,14 @@ def shutdown(state: dict, connected: dict,
     # Performs a proper socket shutdown for all of the connected peers
     with state["lock"]:
         state["stop"] = True
+        state["stop_event"].set()
+        sockets = list(connected.values())
 
-    for sock in list(connected.values()):
+    for sock in sockets:
         try:
             sock.shutdown(socket.SHUT_RDWR)
         except OSError:
             pass
 
     for thread in threads:
-        thread.join(timeout=2)
+        thread.join()

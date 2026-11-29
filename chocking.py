@@ -1,10 +1,10 @@
 import random
 import socket
 import threading
-import time
 from event_logger import EventLogger
 from peer_state import count_pieces
 from protocol_codec import encode_message
+from peer_connection import send_message
 
 
 def select_preferred(interested_peers: list, download_rates: dict[int, float],
@@ -51,7 +51,7 @@ def update_preferred(state: dict, send_locks: dict, connected: dict,
             preferred = select_preferred(interested_ids, rates, state["num_preferred"], has_full_file)
             changed = set(preferred) != set(state["preferred_neighbors"])
             state["preferred_neighbors"] = list(preferred)
-            to_unchocke, to_chocke, unchoked = chocke_changes(ids, state["unchoked_by_us"], 
+            to_unchocke, to_chocke, unchoked = chocke_changes(ids, state["unchoked_by_us"],
                                                               preferred, state["optimistic_neighbor"])
             state["unchoked_by_us"] = unchoked
 
@@ -60,23 +60,17 @@ def update_preferred(state: dict, send_locks: dict, connected: dict,
 
         choke_message = encode_message(msg_types["choke"])
         for peer_id in to_chocke:
-            with send_locks[peer_id]:
-                connected[peer_id].sendall(choke_message)
+            send_message(state, send_locks, connected, peer_id, choke_message)
 
         unchoke_message = encode_message(msg_types["unchoke"])
         for peer_id in to_unchocke:
-            with send_locks[peer_id]:
-                connected[peer_id].sendall(unchoke_message)
+            send_message(state, send_locks, connected, peer_id, unchoke_message)
 
 
 def preferred_unchoke(interval_sec: float, state: dict, send_locks: dict,
                       connected: dict, logger: EventLogger, msg_types: dict) -> None:
     # Runs a preferred_unchoke_iteration every interval_sec until stopped
-    while True:
-        time.sleep(interval_sec)
-        with state["lock"]:
-            if state["stop"]:
-                break
+    while not state["stop_event"].wait(interval_sec):
         update_preferred(state, send_locks, connected, logger, msg_types)
 
 
@@ -92,29 +86,23 @@ def update_optimistic(state: dict, send_locks: dict, connected: dict,
                                  if peer_id in state["interested_in_us"] and peer_id not in state["unchoked_by_us"]]
             chosen = random.choice(choked_interested) if choked_interested else None
             state["optimistic_neighbor"] = chosen
-            to_unchocke, to_chocke, unchoked = chocke_changes(list(connected.keys()), state["unchoked_by_us"], 
+            to_unchocke, to_chocke, unchoked = chocke_changes(list(connected.keys()), state["unchoked_by_us"],
                                                               state["preferred_neighbors"], chosen)
             state["unchoked_by_us"] = unchoked
 
         message = encode_message(msg_types["choke"])
         for peer_id in to_chocke:
-            with send_locks[peer_id]:
-                connected[peer_id].sendall(message)
+            send_message(state, send_locks, connected, peer_id, message)
 
         if chosen is not None:
             logger.log_optimistic_unchoke(chosen)
             message = encode_message(msg_types["unchoke"])
             for peer_id in to_unchocke:
-                with send_locks[peer_id]:
-                    connected[peer_id].sendall(message)
+                send_message(state, send_locks, connected, peer_id, message)
 
 
 def optimistic_unchoke(interval_sec: float, state: dict, send_locks: dict,
                        connected: dict, logger: EventLogger, msg_types: dict) -> None:
     # Runs a optimistic_unchoke_iteration every interval_sec until stopped
-    while True:
-        time.sleep(interval_sec)
-        with state["lock"]:
-            if state["stop"]:
-                break
+    while not state["stop_event"].wait(interval_sec):
         update_optimistic(state, send_locks, connected, logger, msg_types)

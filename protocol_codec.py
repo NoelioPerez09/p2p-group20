@@ -41,6 +41,9 @@ def decode_handshake(encoded_handshake : bytes) -> int:
     if decoded_handshake[0] != HANDSHAKE_HEADER:
         raise ValueError("Wrong handshake header")
 
+    if decoded_handshake[1] != ZERO_BITS:
+        raise ValueError("Invalid handshake zero bits")
+
     return decoded_handshake[2]
 
 def encode_message(msg_type: int, payload: bytes = b"") -> bytes:
@@ -68,11 +71,11 @@ def encode_piece_message(piece_index: int, piece_data: bytes) -> bytes:
     # Encodes piece messages (type 7)
     return encode_message(message_type['piece'], struct.pack(">I", piece_index) + piece_data)
 
-def recv_message(sock: socket.socket) -> tuple[int, bytes]:
+def recv_message(sock: socket.socket, max_length: int | None = None) -> tuple[int, bytes]:
     # Reads one message from stream and returns (msg_type, payload)
     msg_length = struct.unpack(">I", recv_exact(sock, 4))[0]
 
-    if msg_length < 1:
+    if msg_length < 1 or (max_length is not None and msg_length > max_length):
         raise ValueError("Invalid message length")
 
     return decode_message(recv_exact(sock, msg_length))

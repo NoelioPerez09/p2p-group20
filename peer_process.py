@@ -44,9 +44,12 @@ def accept_later(manager: ConnectionManager, logger: EventLogger, connected: dic
     allowed = {peer["peer_id"] for peer in manager.later_peers}
 
     try:
-        manager.listener.settimeout(None)
-        for i in range(len(allowed)):
-            connection = manager.accept_next()
+        manager.listener.settimeout(0.5)
+        while allowed and not state["stop_event"].is_set():
+            try:
+                connection = manager.accept_next()
+            except socket.timeout:
+                continue
 
             connection.settimeout(manager.timeout)
             other_id = incoming_handshake(connection, manager.peer_id, allowed)
@@ -66,6 +69,7 @@ def add_peer(neigh_id: int, sock: socket.socket, state: dict, send_locks: dict,
     with state["publish_lock"]:
         with state["lock"]:
             if state["stop"]:
+                sock.close()
                 return
             bitfield = bytes(state["local_bitfield"])
 
@@ -73,16 +77,19 @@ def add_peer(neigh_id: int, sock: socket.socket, state: dict, send_locks: dict,
             sock.sendall(encode_bitfield_message(bitfield))
 
         with state["lock"]:
+            if state["stop"]:
+                sock.close()
+                return
             state["neigh_bitfields"][neigh_id] = create_bitfield(state["num_pieces"], False)
             send_locks[neigh_id] = threading.Lock()
             state["interval_bytes"][neigh_id] = 0
             connected[neigh_id] = sock
 
-        reader_thread = threading.Thread(target=peer_reader,
-                                    args=(neigh_id, sock, state, send_locks, connected, logger, msg_types),
-                                    daemon=True)
-        threads.append(reader_thread)
-        reader_thread.start()
+            reader_thread = threading.Thread(target=peer_reader,
+                                        args=(neigh_id, sock, state, send_locks, connected, logger, msg_types),
+                                        daemon=True)
+            threads.append(reader_thread)
+            reader_thread.start()
 
 
 def run_peer(peer_id: int, common_config: dict, all_peers: list[dict],
@@ -98,6 +105,7 @@ def run_peer(peer_id: int, common_config: dict, all_peers: list[dict],
         "choke_lock": threading.Lock(),
         "connection_error": None,
         "stop": False,
+        "stop_event": threading.Event(),
         "peer_id": peer_id,
         "file_name": common_config["FileName"],
         "file_size": common_config["FileSize"],
@@ -134,6 +142,7 @@ def run_peer(peer_id: int, common_config: dict, all_peers: list[dict],
     threads.extend([preferred_thread, optimistic_thread])
 
     accept_thread = threading.Thread(target=accept_later, args=(manager, logger, connected, register_peer, state), daemon=True)
+    threads.append(accept_thread)
     accept_thread.start()
 
     try:

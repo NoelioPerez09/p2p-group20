@@ -48,6 +48,8 @@ def store_neigh_bitfield(neigh_bitfields: dict, neigh_id: int,
     num_bytes = (num_pieces + 7) // 8
     if len(bitfield_bytes) != num_bytes:
         raise ValueError("Invalid bitfield length")
+    if num_pieces % 8 and bitfield_bytes[-1] & ((1 << (8 - num_pieces % 8)) - 1):
+        raise ValueError("Invalid spare bitfield bits")
     neigh_bitfields[neigh_id] = bytearray(bitfield_bytes)
 
 def is_interested(bitfield: bytearray,
